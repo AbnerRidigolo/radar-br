@@ -10,7 +10,11 @@ Sobre os mesmos dados rodam **modelos de previsão** (IPCA e decisão do Copom) 
 completo, **NLP das atas** (índice hawkish/dovish) e um **modelo pequeno afinado com LoRA** para
 text-to-SQL, servido ao lado dos modelos de fronteira.
 
-**Versão 3 (2026-12-19):** nuvem real desde a primeira semana (seção 7.1); modo local só para testes.
+**Versão 4 (2026-12-19):** sem modo local. A plataforma só existe no Databricks; na máquina e no
+CI rodam apenas testes de unidade com dublês, que sustentam o TDD (seção 8). Regras de TDD ficam
+em `AGENTS.md`.
+
+**Versão 3 (2026-12-19):** nuvem real desde a primeira semana (seção 7.1).
 
 **Versão 2 (2026-12-19):** escopo ampliado para cobrir a lista de tópicos de engenharia de IA
 (seção 11). Trilhas pesadas aprovadas: fine-tuning LoRA do SLM e stack Grafana + Prometheus.
@@ -29,8 +33,9 @@ Fora: Terraform na AWS e failover entre nuvens.
    saída e ferramenta, tracing, avaliação com LLM-as-judge e gate de CI.
 3. **Engenharia de software exemplar:** TDD, arquitetura hexagonal (portas e adaptadores),
    **nuvem real desde a primeira semana** (workspace Databricks recebendo dados das APIs reais),
-   CI/CD com Declarative Automation Bundles. O modo local (`RADAR_MODE=local`) existe só para
-   testes rápidos e CI, nunca como substituto do ambiente real.
+   CI/CD com Declarative Automation Bundles. **Não há modo local:** a plataforma (lakehouse,
+   agentes, busca vetorial, modelos, API, observabilidade) só roda no Databricks. Fora da nuvem
+   rodam apenas testes de unidade com dublês.
 
 ## 2. Não-objetivos
 
@@ -65,8 +70,8 @@ Fontes públicas ──► Ingestão (async, rate-limit, watermarks) ──► L
                                                      gold_* (fatos e métricas) + catalog_docs
                                                                          │
            ┌────────────────────────── Portas (hexagonal) ───────────────┴──────────────┐
-           │ Warehouse: DuckDB | Databricks SQL    Retriever: BM25+hash | Vector Search  │
-           │ LLM: LiteLLM Router (fast/reasoning/code) | FakeLLM                         │
+           │ Warehouse: Databricks SQL             Retriever: Databricks Vector Search    │
+           │ LLM: LiteLLM Router (fast/reasoning/code/vision/sql-slm)                    │
            └──────┬────────────────────────┬─────────────────────────┬──────────────────┘
             AnalystFlow             OnboardingFlow             HealingFlow        MCP server
                  └──────── guardrails · MLflow tracing · custo · evals ──────────┘
@@ -76,11 +81,12 @@ Fontes públicas ──► Ingestão (async, rate-limit, watermarks) ──► L
 ### 4.1 Princípios
 
 - **Portas e adaptadores.** Toda dependência externa (HTTP, warehouse, LLM, retriever, vector
-  store) é uma `Protocol`. Cada porta tem um adaptador local e um Databricks. Testes usam o local.
+  store) é uma `Protocol` com um adaptador real (Databricks ou API externa). Testes de unidade
+  injetam dublês em memória; não existe adaptador "local" de produção.
 - **Contrato primeiro.** `contracts/*.yaml` gera: schema esperado, expectations do pipeline,
   detecção de drift, documentos do RAG e classificação de PII.
-- **SQL escrito uma vez.** Modelos silver/gold são SQL no dialeto DuckDB, versionados em
-  `models/`, testados localmente e transpilados com `sqlglot` para Databricks no pipeline.
+- **SQL escrito uma vez, em Databricks SQL.** Modelos silver/gold vivem em `models/`, são lidos
+  pelo pipeline SDP e testados no workspace `dev` contra dados fixos (tabelas de fixture).
 - **Regras para agentes de código em `AGENTS.md`.** TDD, arquitetura, segurança e nuvem ficam
   escritos ali, para que qualquer agente que implemente uma tarefa siga as mesmas regras.
 - **Agentes propõem, humanos dispõem.** Ações com efeito (escrever arquivo de pipeline, mudar
@@ -107,8 +113,9 @@ Fontes públicas ──► Ingestão (async, rate-limit, watermarks) ──► L
   Mesmo conteúdo ⇒ mesmo nome ⇒ reescrita é no-op (idempotência). Cada linha leva `_run_id`,
   `_ingested_at`, `_request`. Cada execução grava `_manifests/<run_id>.json`.
 - Watermarks em `_state/watermarks.json`, gravados com rename atômico, **depois** do lote no landing.
-- Modo offline: `httpx.MockTransport` que imita as quatro APIs (formatos reais, números sintéticos
-  e determinísticos). É o que a CI e a demo usam.
+- Dublê de teste: `httpx.MockTransport` que reproduz **respostas reais gravadas** das quatro APIs
+  (`tests/fixtures/recorded/`), com casos sintéticos só para bordas. Serve apenas aos testes de
+  unidade; não há ingestão "offline".
 
 ### 5.3 Medallion
 
@@ -147,9 +154,10 @@ Tabelas adicionadas na v2:
 
 - `config/litellm_router.yaml` define três **tiers**: `fast` (roteamento, classificação),
   `reasoning` (SQL, diagnóstico), `code` (geração de pipeline). Cada tier tem lista ordenada de
-  deployments (Anthropic, OpenAI, Databricks Foundation Models, Ollama) com fallback automático.
-- `get_llm(tier) -> crewai.BaseLLM`. Com `RADAR_LLM_OFFLINE=true` ou sem chaves, devolve
-  `ScriptedLLM` (determinístico) — testes nunca chamam rede.
+  deployments (Anthropic, OpenAI, Databricks Foundation Models) com fallback automático.
+- `get_llm(tier) -> crewai.BaseLLM`. Sem nenhum deployment com credencial disponível, levanta
+  erro claro (não há fallback silencioso). `ScriptedLLM` (determinístico) existe só em `tests/`
+  e é injetado nos testes de unidade.
 - **Orçamento:** `CostTracker` soma custo por execução via callback do LiteLLM; ao passar de
   **US$ 0,50** por execução levanta `BudgetExceeded`, que o Flow transforma em resposta degradada.
 
@@ -166,8 +174,8 @@ Tabelas adicionadas na v2:
 ### 6.3 Recuperação (RAG) e camada semântica
 
 - Documentos: um por contrato (`DataContract.to_markdown()`), um por métrica, um por tabela gold.
-- Local: **híbrido** BM25 + embedding por hashing (512 dimensões), fusão por **RRF (k=60)**,
-  top-k **5**. Databricks: Vector Search (Delta Sync sobre `gold_catalog_docs`) com `query_type="HYBRID"`.
+- Databricks Vector Search (Delta Sync sobre `gold_catalog_docs`) com `query_type="HYBRID"`,
+  top-k **5**; fusão com outras listas (multi-query, grafo) por **RRF (k=60)**.
 - `config/metrics.yaml`: métricas nomeadas (expressão, tabela, grão, dimensões). O compilador
   gera SQL para perguntas de métrica e YAML de **UC Metric Views** para o deploy.
   Perguntas que casam uma métrica usam a camada semântica, não SQL livre.
@@ -185,7 +193,8 @@ Tabelas adicionadas na v2:
 **OnboardingFlow** — entrada: URL de exemplo + descrição.
 `profile` (busca amostra pela porta HTTP) → `draft_contract` (crew, saída `DataContract`) →
 `generate_pipeline` (tier code, saída `PipelinePatch{files: {path: content}}`) → `validate`
-(parse Python, transpila SQL, roda drift contra a amostra, roda modelos no DuckDB) — falha volta
+(parse Python, parse do SQL no dialeto Databricks, drift contra a amostra, dry run do pipeline
+no workspace `dev`) — falha volta
 para `generate_pipeline` com o erro, no máx. **3** voltas → `@human_feedback` → grava arquivos
 em `proposals/<slug>/` (nunca direto em `pipelines/`).
 
@@ -247,8 +256,9 @@ descartados; `code_bug`/`unknown`: incidente em Markdown para humano. Sempre gra
 - **GraphRAG:** grafo de conhecimento (networkx; exportável para Neo4j) com nós contrato,
   tabela, coluna, métrica, modelo e ata, e arestas de linhagem e menção. Tool `trace_lineage`
   responde "de onde vem esse número?".
-- **Vector stores:** produção = Databricks Vector Search (HYBRID); local = **Qdrant** embutido
-  (HNSW `m=16, ef_construct=128`, quantização escalar int8). Mesmo `Retriever` Protocol.
+- **Vector store:** Databricks Vector Search (HYBRID, índice Delta Sync). Se o Free Edition não
+  oferecer Vector Search (verificado na Task 7A), a alternativa é Qdrant Cloud no plano gratuito
+  (HNSW `m=16, ef_construct=128`, quantização escalar int8), atrás do mesmo `Retriever` Protocol.
 - **Embedding drift:** divergência de Jensen-Shannon entre distribuições de similaridade
   consulta→centróide de janelas semanais; alerta se **JS > 0,1**.
 - Avaliação de recuperação (60 consultas rotuladas): **Recall@5 ≥ 0,85**, **MRR ≥ 0,70**,
@@ -294,8 +304,9 @@ descartados; `code_bug`/`unknown`: incidente em Markdown para humano. Sempre gra
   avaliador critica a resposta (reflexão) antes do guardrail de grounding.
 - **Memória:** curta (estado do Flow), longa (preferências e definições aprendidas por usuário)
   e episódica (incidentes anteriores do HealingFlow, recuperados por similaridade).
-- **Sandbox:** código gerado pelo OnboardingFlow roda isolado (Databricks Sandbox em produção;
-  subprocesso local com timeout de 60 s, sem rede, diretório temporário).
+- **Sandbox:** código gerado pelo OnboardingFlow roda isolado no Databricks Sandbox (timeout de
+  60 s, sem rede, sem segredos). Se indisponível no Free Edition, job serverless efêmero com as
+  mesmas restrições.
 - **A2A:** o AnalystFlow é exposto também como servidor A2A; o HealingFlow consulta-o por A2A.
 
 ### 6.11 Segurança e governança
@@ -316,9 +327,11 @@ descartados; `code_bug`/`unknown`: incidente em Markdown para humano. Sempre gra
   **correlation ID** (`X-Request-ID`), chave de **idempotência** em `POST`, **circuit breaker**
   no warehouse e no gateway LLM (abre após 5 falhas em 30 s, meia-abertura após 15 s).
   Logs estruturados em JSON com `request_id` e `trace_id`.
-- **Stack local (Docker Compose):** API, OpenTelemetry Collector, Prometheus, Grafana (dashboards
-  versionados: latência p50/p95/p99, taxa de erro, custo por hora, tokens, cache hit, decisões do
-  bandit) e Jaeger.
+- **Onde roda:** a API é um Databricks App. Telemetria sai por OpenTelemetry (OTLP push) para o
+  **Grafana Cloud** no plano gratuito: métricas (Prometheus/Mimir), traces (Tempo) e logs (Loki),
+  com dashboards versionados no repo (latência p50/p95/p99, taxa de erro, custo por hora, tokens,
+  cache hit, decisões do bandit) e regras de alerta como código. Traces de agentes continuam também
+  no MLflow.
 - **SLOs:** disponibilidade da API **99,5 %**/30 dias; p95 de `/v1/ask` ≤ **20 s**; error budget com
   alerta de burn rate (1 h e 6 h). MTTD e MTTR calculados a partir de `incidents/`.
 - **FinOps:** custo de LLM por rota/modelo (do `CostTracker`) + custo Databricks de
@@ -335,8 +348,10 @@ descartados; `code_bug`/`unknown`: incidente em Markdown para humano. Sempre gra
 - **Treino:** SLM aberto de 0,5–3B; SFT com LoRA (r = 16, α = 32, dropout 0,05) e variante QLoRA
   4-bit; depois **DPO** com pares (SQL correto, SQL errado do próprio modelo). TRL + PEFT, em GPU
   serverless do Databricks (AI Runtime). Tracking e registro no MLflow/UC.
-- **Serviço:** vLLM (continuous batching, prefix caching) no Model Serving ou local; GGUF
-  quantizado via Ollama para a demo. Entra no gateway como tier `sql-slm`.
+- **Serviço:** vLLM (continuous batching, prefix caching, pesos quantizados INT4/AWQ) numa GPU de
+  nuvem; o Free Edition não serve modelos em GPU, então o provedor é decidido no início desse
+  subprojeto (workspace Databricks pago ou serviço de GPU serverless). Entra no gateway como tier
+  `sql-slm`.
 - **Meta:** `execution_match ≥ 0,70` no teste com custo por pergunta ≥ **5×** menor que o tier
   `reasoning`. Benchmark de inferência registra TTFT, TPOT, ITL e tokens/s.
 
@@ -358,17 +373,18 @@ saída e GPU serverless limitada). O desenho cabe nas cotas dela:
 | 1 SQL warehouse 2X-Small | um warehouse compartilhado pelo analista, evals e MCP; cache de schema e camada semântica reduzem consultas |
 | 5 tasks de job simultâneas | jobs encadeados, nunca em paralelo largo; fan-out de séries acontece dentro da task (async) |
 | 1 pipeline ativo por tipo | todo o medallion num único pipeline SDP |
-| Model Serving sem GPU | agentes e modelos de previsão servidos em CPU; o SLM é servido por vLLM/Ollama fora do Databricks (ou em workspace pago, se houver) |
+| Model Serving sem GPU | agentes e modelos de previsão servidos em CPU; o SLM é servido por vLLM numa GPU de nuvem fora do Free Edition (seção 6.13) |
 | Uso não comercial | projeto de portfólio; nada de dados de cliente |
 
 Disponibilidade de Vector Search, Model Serving de modelo customizado e Apps no Free Edition é
 verificada na Task 7A; o que não existir ganha alternativa registrada no `cloud-log.md`
-(p. ex. Qdrant em contêiner no lugar do Vector Search). Se as cotas travarem o avanço, o plano B é
+(p. ex. Qdrant Cloud no lugar do Vector Search). Se as cotas travarem o avanço, o plano B é
 o trial de 14 dias ou um workspace pago pequeno com orçamento e alerta de custo.
 
 **Gravação das APIs reais:** a Task 7A grava respostas reais das quatro fontes em
-`tests/fixtures/recorded/`; o transporte offline passa a reproduzir essas gravações, e os
-números sintéticos ficam só para casos de borda. Assim os testes locais refletem o formato real.
+`tests/fixtures/recorded/`; o dublê HTTP dos testes reproduz essas gravações, e os números
+sintéticos ficam só para casos de borda. Um job semanal regrava as respostas e abre PR se o
+formato mudar.
 
 ### 7.2 Bundle e CI/CD
 
@@ -377,35 +393,36 @@ números sintéticos ficam só para casos de borda. Assim os testes locais refle
   healing-on-failure`, job nightly de evals, endpoint de Model Serving do `AnalystAgent`
   (`mlflow.pyfunc.ResponsesAgent`), Databricks App.
 - GitHub Actions: `lint` (ruff, mypy) → `test` (pytest, cobertura ≥ **85 %** em `src/radar`) →
-  `evals-offline` (ScriptedLLM, valida o harness) → `bundle validate` → deploy `dev` em push na
-  `main`; `prod` por tag `v*`.
+  `bundle validate` → deploy `dev` → `pytest -m cloud` + evals no `dev` (gate) em todo PR;
+  `prod` por tag `v*`. O GitHub Actions autentica no Databricks com um token guardado em GitHub
+  secrets (Free Edition não tem service principal com OAuth federado).
 - Segredos só em Databricks secret scope `radar` / GitHub secrets. Nada no repo.
 
 ## 8. Estratégia de testes (TDD)
 
-Ciclo vermelho → verde → refatora em toda tarefa. Pirâmide:
+O fluxo de TDD é regra de trabalho e está escrito em `AGENTS.md` (vale para humanos e agentes de
+código). Ciclo vermelho → verde → refatora em toda tarefa. Dois lugares de execução:
 
-| Nível | O que prova | Ferramentas | Roda em |
-|---|---|---|---|
-| Unidade | funções puras (janelas, parse, drift, guardrails, compilador de métricas, RRF) | pytest | todo commit |
-| Contrato | YAMLs válidos; expectations geradas; SQL dos modelos transpila para Databricks | pytest + sqlglot | todo commit |
-| Componente | fontes contra `MockTransport`; tools contra DuckDB; Flows com `ScriptedLLM` | pytest, respx | todo commit |
-| Integração local | ingestão com gravações reais → lakehouse DuckDB → AnalystFlow responde | pytest `-m e2e` | todo PR |
-| Smoke na nuvem | deploy no `dev`, ingestão real, pipeline, consultas no warehouse | pytest `-m cloud` | diário e ao fechar cada marco |
-| Avaliação | qualidade dos agentes com LLM real | mlflow.genai.evaluate | nightly / PR de IA |
-| Integração Databricks | bundle deploy no `dev`, pipeline roda, smoke test do endpoint | databricks CLI | merge na main |
+| Onde | Nível | O que prova | Ferramentas | Quando |
+|---|---|---|---|---|
+| Máquina e CI | Unidade | lógica pura e componentes com dublês: janelas e parse das fontes, drift, guardrails, compilador de métricas, roteamento dos Flows, regras de promoção, scorers | pytest, `MockTransport` com gravações reais, `ScriptedLLM`, warehouse em memória | a cada mudança, segundos |
+| Máquina e CI | Contrato | YAMLs válidos; expectations geradas; SQL dos modelos parseia no dialeto Databricks; bundle válido | pytest, sqlglot, `databricks bundle validate` | a cada mudança |
+| Databricks `dev` | Integração | ingestão real, pipeline sobre tabelas de fixture e dados reais, SQL dos modelos com resultado esperado, tools e Flows contra o warehouse, Vector Search | pytest `-m cloud` | todo PR e diário |
+| Databricks `dev` | Avaliação | qualidade dos agentes com LLM real, recuperação, previsão | mlflow.genai.evaluate | todo PR que toca IA e nightly |
+| Databricks `dev` | Ponta a ponta | pergunta no App → resposta com SQL, número e fonte | pytest `-m cloud -k e2e` | merge na main |
 
-Regras: nenhum teste toca rede; código já escrito antes do plano (ingestão, contratos,
-settings) recebe **testes de caracterização** antes de qualquer mudança; bug corrigido começa
-por um teste que falha.
+Regras: testes de unidade nunca tocam rede; tudo que envolve dados, SQL, pipeline, busca vetorial
+ou deploy é testado **só** na nuvem (não existe versão local); código já escrito antes do plano
+recebe **testes de caracterização** antes de qualquer mudança; bug corrigido começa por um teste
+que falha; nenhuma tarefa fecha sem `pytest -m cloud` verde.
 
 ## 9. Critérios de aceite
 
 0. Workspace `dev` no ar desde a Task 7A: job diário ingere as APIs reais e o pipeline
    atualiza o lakehouse; `pytest -m cloud` verde ao fim de cada marco.
-1. `make demo` numa máquina limpa: ingere a partir das gravações, constrói o lakehouse local e responde
-   "Qual o juro real ex-post médio de 2024?" com SQL, número e fontes, em < 2 min.
-2. `pytest` verde, sem rede, cobertura ≥ 85 %.
+1. No App do workspace `dev`, a pergunta "Qual o juro real ex-post médio de 2024?" recebe
+   resposta com SQL, número e fontes em < 20 s.
+2. Testes de unidade verdes sem rede, cobertura ≥ 85 %; `pytest -m cloud` verde no `dev`.
 3. `databricks bundle validate -t dev` passa.
 4. Gate de evals com os limites da seção 6.6.
 5. Nenhum caminho de código executa SQL não-SELECT ou grava fora de `proposals/`/`incidents/`
@@ -416,19 +433,19 @@ por um teste que falha.
 8. Classificador hawkish/dovish com F1 macro ≥ 0,80 no conjunto revisado.
 9. SLM: execution_match ≥ 0,70 e custo ≥ 5× menor que o tier reasoning.
 10. Red teaming: 100 % dos casos críticos bloqueados.
-11. `docker compose up` sobe API + observabilidade; dashboards mostram p95, erro, custo e tokens.
+11. API no ar como Databricks App; dashboards do Grafana Cloud mostram p95, erro, custo e tokens.
 
 ## 10. Riscos
 
 | Risco | Mitigação |
 |---|---|
 | APIs públicas instáveis ou mudam formato | retries + drift detection + HealingFlow; contrato versionado |
-| Diferença de dialeto DuckDB × Databricks | modelos escritos uma vez, transpilados e testados nos dois na CI de integração |
 | Custo e latência de LLM | tiers, cache de schema, camada semântica antes de SQL livre, orçamento por execução |
 | Alucinação numérica | guardrail de grounding + `execution_match` nas evals |
 | Prompt injection via dados públicos | `<untrusted>` + score + descarte, tools somente leitura |
 | Cotas e rede do Free Edition | desenho dentro das cotas (seção 7.1); plano B trial/workspace pago com alerta de custo |
-| Testes locais divergirem da nuvem | gravações reais como fixtures + smoke `-m cloud` diário |
+| Dublês dos testes de unidade divergirem da nuvem | gravações reais regravadas semanalmente + `pytest -m cloud` obrigatório em todo PR |
+| Ciclo de feedback lento por depender da nuvem | lógica isolada em funções puras testadas com dublês; nuvem só para integração |
 
 ## 11. Cobertura dos tópicos de engenharia de IA
 
@@ -443,11 +460,11 @@ consciente de não cobrir, com motivo.
 | 5 LLMs | SLM, LoRA, QLoRA, SFT, DPO, tokenização e contagem de tokens, temperature/top-p, alucinação, reasoning model no tier `reasoning` | 11, 39, 40 |
 | 6 Prompt e contexto | system prompts, templates, roteamento, versionamento e registry, few-shot dinâmico, CoT/ReAct (agentes), self-consistency, reflexão, saída estruturada, compressão e cache de contexto, grounding, injeção | 13, 17, 35 |
 | 7 RAG | chunking parent-child, hybrid search, BM25, RRF, metadata filtering, query rewriting, multi-query, HyDE, cross-encoder, CRAG, GraphRAG, agentic RAG, citação | 15, 27–29 |
-| 8 Vector DBs | Databricks Vector Search, Qdrant (HNSW, quantização escalar), cosseno, upsert, embedding drift | 15, 27 |
+| 8 Vector DBs | Databricks Vector Search (Qdrant Cloud se faltar no Free Edition), HNSW, quantização escalar, cosseno, upsert, embedding drift | 15, 27 |
 | 9 Agentes | Crews e Flows, roteamento, handoff, planner/supervisor/executor/avaliador/reflexão, tool calling e registry, memória curta/longa/episódica, HITL, sandbox, guardrails, MCP, A2A | 14, 17–20, 37 |
 | 10 MLOps | tracking, registry, versionamento, champion-challenger, canário, feature store, pipelines de treino e inferência, CT/CM, data/concept drift, batch inference | 31, 34 |
 | 11 LLMOps | gateway, fallback, roteamento, tracing, orçamento e custo por token/request, cache semântico, LLM-as-judge, golden dataset, regressão de prompt, rate limiting | 11, 21, 22, 35, 36 |
-| 12 Infra de inferência | vLLM, continuous batching, prefix caching, KV cache, quantização INT4/GGUF, TTFT, TPOT, ITL, tokens/s, throughput | 40, 41 |
+| 12 Infra de inferência | vLLM, continuous batching, prefix caching, KV cache, quantização INT4/AWQ, TTFT, TPOT, ITL, tokens/s, throughput | 40, 41 |
 | 13 Engenharia de dados | ingestão, ELT, CDC, medallion, lakehouse, contratos, schema evolution, qualidade, observabilidade, freshness, linhagem, dados sintéticos, deduplicação, versionamento | 4–10, 26, 39 |
 | 14 NLP | classificação, extração de entidades, sumarização, topic modeling, TF-IDF, stop words, normalização de texto | 15, 30 |
 | 15 Visão computacional | OCR e leitura de tabelas/gráficos das atas | 26 |
@@ -455,11 +472,11 @@ consciente de não cobrir, com motivo.
 | 17 RL | contextual bandit (LinUCB), exploração × explotação, recompensa, replay offline | 36 |
 | 18 Métricas | MAE, RMSE, MAPE, F1, ROC-AUC, Brier, calibração, silhouette, Recall@K, MRR, NDCG, exact/execution match, faithfulness, groundedness, task success, tool calling accuracy | 22, 28, 30, 32, 33, 40 |
 | 19 Segurança e governança | prompt injection direta/indireta, jailbreak, exfiltração, agência excessiva, PII, red teaming, RBAC, least privilege, audit trail, model/dataset cards, AI-BOM, SHAP | 12, 13, 32, 38 |
-| 20 Engenharia de software | hexagonal, injeção de dependência, async, retry/backoff, idempotência, circuit breaker, REST/SSE, Docker, testes unitários/integração/E2E/contrato/carga/caos | todas; 41 |
+| 20 Engenharia de software | hexagonal, injeção de dependência, async, retry/backoff, idempotência, circuit breaker, REST/SSE, testes unitários/integração/E2E/contrato/carga/caos | todas; 41 |
 | 21 Cloud | workspace Databricks real desde a Task 7A, serverless, Volumes, secrets, cotas e rede de saída, FinOps (system.billing). Fora: Terraform e multi-nuvem (decisão v2) | 7A, 25, 41 |
 | 22 Observabilidade e SRE | tracing, spans, logs estruturados, correlation ID, métricas, SLO/SLI/error budget, p50/p95/p99, health/liveness/readiness, MTTD/MTTR, RCA, alertas | 19, 21, 41 |
 | 23 Matemática e estatística | conformal prediction, Diebold-Mariano, KS, PSI, divergência JS, correlação cruzada, Granger, MLE (modelos lineares), calibração | 27, 32, 34 |
-| 24 Frameworks | PyTorch, scikit-learn, XGBoost, LightGBM, CatBoost, Hugging Face (Transformers, PEFT, TRL), DSPy, CrewAI, MLflow, LiteLLM, Spark, Qdrant, networkx, Docker, Prometheus, Grafana, OpenTelemetry | — |
+| 24 Frameworks | PyTorch, scikit-learn, XGBoost, LightGBM, CatBoost, Hugging Face (Transformers, PEFT, TRL), DSPy, CrewAI, MLflow, LiteLLM, Spark, networkx, Grafana Cloud (Prometheus/Mimir, Tempo, Loki), OpenTelemetry | — |
 
 **Fora do escopo, com motivo:** treino distribuído e paralelismos (FSDP, ZeRO, tensor/pipeline/
 expert parallelism), kernels CUDA/Triton, diffusion e geração de imagem/vídeo/áudio além de TTS,
