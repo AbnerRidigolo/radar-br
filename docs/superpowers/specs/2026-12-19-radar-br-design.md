@@ -10,6 +10,8 @@ Sobre os mesmos dados rodam **modelos de previsão** (IPCA e decisão do Copom) 
 completo, **NLP das atas** (índice hawkish/dovish) e um **modelo pequeno afinado com LoRA** para
 text-to-SQL, servido ao lado dos modelos de fronteira.
 
+**Versão 3 (2026-12-19):** nuvem real desde a primeira semana (seção 7.1); modo local só para testes.
+
 **Versão 2 (2026-12-19):** escopo ampliado para cobrir a lista de tópicos de engenharia de IA
 (seção 11). Trilhas pesadas aprovadas: fine-tuning LoRA do SLM e stack Grafana + Prometheus.
 Fora: Terraform na AWS e failover entre nuvens.
@@ -26,7 +28,9 @@ Fora: Terraform na AWS e failover entre nuvens.
    semântica, MCP (servidor e cliente), memória, human-in-the-loop, guardrails de entrada,
    saída e ferramenta, tracing, avaliação com LLM-as-judge e gate de CI.
 3. **Engenharia de software exemplar:** TDD, arquitetura hexagonal (portas e adaptadores),
-   tudo roda local sem nuvem (`RADAR_MODE=local`), CI/CD com Declarative Automation Bundles.
+   **nuvem real desde a primeira semana** (workspace Databricks recebendo dados das APIs reais),
+   CI/CD com Declarative Automation Bundles. O modo local (`RADAR_MODE=local`) existe só para
+   testes rápidos e CI, nunca como substituto do ambiente real.
 
 ## 2. Não-objetivos
 
@@ -77,6 +81,8 @@ Fontes públicas ──► Ingestão (async, rate-limit, watermarks) ──► L
   detecção de drift, documentos do RAG e classificação de PII.
 - **SQL escrito uma vez.** Modelos silver/gold são SQL no dialeto DuckDB, versionados em
   `models/`, testados localmente e transpilados com `sqlglot` para Databricks no pipeline.
+- **Regras para agentes de código em `AGENTS.md`.** TDD, arquitetura, segurança e nuvem ficam
+  escritos ali, para que qualquer agente que implemente uma tarefa siga as mesmas regras.
 - **Agentes propõem, humanos dispõem.** Ações com efeito (escrever arquivo de pipeline, mudar
   contrato, abrir PR) passam por `@human_feedback` ou `tools_requiring_approval`.
 
@@ -336,6 +342,36 @@ descartados; `code_bug`/`unknown`: incidente em Markdown para humano. Sempre gra
 
 ## 7. Deploy
 
+### 7.1 Nuvem desde a primeira semana (v3)
+
+O primeiro deploy acontece logo depois da ingestão (Task 7A do plano), não no fim. A partir dali
+cada marco só fecha com o smoke test verde no workspace `dev`, rodando contra as APIs reais.
+Problemas que só a nuvem mostra (rede, permissões, cotas, formato real das APIs, custo) entram
+cedo, enquanto o desenho ainda é barato de mudar, e ficam registrados em `docs/cloud-log.md`.
+
+**Ambiente alvo `dev`: Databricks Free Edition**, com verificação via LinkedIn (libera internet de
+saída e GPU serverless limitada). O desenho cabe nas cotas dela:
+
+| Limite do Free Edition | Como o Radar BR se adapta |
+|---|---|
+| Internet de saída só para domínios confiáveis (sem verificação) | verificação via LinkedIn é pré-requisito da Task 7A; se os domínios `gov.br` continuarem bloqueados, a ingestão roda no GitHub Actions e grava no Volume via API de arquivos |
+| 1 SQL warehouse 2X-Small | um warehouse compartilhado pelo analista, evals e MCP; cache de schema e camada semântica reduzem consultas |
+| 5 tasks de job simultâneas | jobs encadeados, nunca em paralelo largo; fan-out de séries acontece dentro da task (async) |
+| 1 pipeline ativo por tipo | todo o medallion num único pipeline SDP |
+| Model Serving sem GPU | agentes e modelos de previsão servidos em CPU; o SLM é servido por vLLM/Ollama fora do Databricks (ou em workspace pago, se houver) |
+| Uso não comercial | projeto de portfólio; nada de dados de cliente |
+
+Disponibilidade de Vector Search, Model Serving de modelo customizado e Apps no Free Edition é
+verificada na Task 7A; o que não existir ganha alternativa registrada no `cloud-log.md`
+(p. ex. Qdrant em contêiner no lugar do Vector Search). Se as cotas travarem o avanço, o plano B é
+o trial de 14 dias ou um workspace pago pequeno com orçamento e alerta de custo.
+
+**Gravação das APIs reais:** a Task 7A grava respostas reais das quatro fontes em
+`tests/fixtures/recorded/`; o transporte offline passa a reproduzir essas gravações, e os
+números sintéticos ficam só para casos de borda. Assim os testes locais refletem o formato real.
+
+### 7.2 Bundle e CI/CD
+
 - `databricks.yml` com alvos `dev` (modo development, prefixo do usuário) e `prod` (service
   principal). Recursos: volume de landing, pipeline SDP serverless, job `ingest → pipeline →
   healing-on-failure`, job nightly de evals, endpoint de Model Serving do `AnalystAgent`
@@ -354,7 +390,8 @@ Ciclo vermelho → verde → refatora em toda tarefa. Pirâmide:
 | Unidade | funções puras (janelas, parse, drift, guardrails, compilador de métricas, RRF) | pytest | todo commit |
 | Contrato | YAMLs válidos; expectations geradas; SQL dos modelos transpila para Databricks | pytest + sqlglot | todo commit |
 | Componente | fontes contra `MockTransport`; tools contra DuckDB; Flows com `ScriptedLLM` | pytest, respx | todo commit |
-| Integração local | ingestão offline → lakehouse DuckDB → AnalystFlow responde | pytest `-m e2e` | todo PR |
+| Integração local | ingestão com gravações reais → lakehouse DuckDB → AnalystFlow responde | pytest `-m e2e` | todo PR |
+| Smoke na nuvem | deploy no `dev`, ingestão real, pipeline, consultas no warehouse | pytest `-m cloud` | diário e ao fechar cada marco |
 | Avaliação | qualidade dos agentes com LLM real | mlflow.genai.evaluate | nightly / PR de IA |
 | Integração Databricks | bundle deploy no `dev`, pipeline roda, smoke test do endpoint | databricks CLI | merge na main |
 
@@ -364,7 +401,9 @@ por um teste que falha.
 
 ## 9. Critérios de aceite
 
-1. `make demo` numa máquina limpa: ingere offline, constrói o lakehouse local e responde
+0. Workspace `dev` no ar desde a Task 7A: job diário ingere as APIs reais e o pipeline
+   atualiza o lakehouse; `pytest -m cloud` verde ao fim de cada marco.
+1. `make demo` numa máquina limpa: ingere a partir das gravações, constrói o lakehouse local e responde
    "Qual o juro real ex-post médio de 2024?" com SQL, número e fontes, em < 2 min.
 2. `pytest` verde, sem rede, cobertura ≥ 85 %.
 3. `databricks bundle validate -t dev` passa.
@@ -388,6 +427,8 @@ por um teste que falha.
 | Custo e latência de LLM | tiers, cache de schema, camada semântica antes de SQL livre, orçamento por execução |
 | Alucinação numérica | guardrail de grounding + `execution_match` nas evals |
 | Prompt injection via dados públicos | `<untrusted>` + score + descarte, tools somente leitura |
+| Cotas e rede do Free Edition | desenho dentro das cotas (seção 7.1); plano B trial/workspace pago com alerta de custo |
+| Testes locais divergirem da nuvem | gravações reais como fixtures + smoke `-m cloud` diário |
 
 ## 11. Cobertura dos tópicos de engenharia de IA
 
@@ -415,7 +456,7 @@ consciente de não cobrir, com motivo.
 | 18 Métricas | MAE, RMSE, MAPE, F1, ROC-AUC, Brier, calibração, silhouette, Recall@K, MRR, NDCG, exact/execution match, faithfulness, groundedness, task success, tool calling accuracy | 22, 28, 30, 32, 33, 40 |
 | 19 Segurança e governança | prompt injection direta/indireta, jailbreak, exfiltração, agência excessiva, PII, red teaming, RBAC, least privilege, audit trail, model/dataset cards, AI-BOM, SHAP | 12, 13, 32, 38 |
 | 20 Engenharia de software | hexagonal, injeção de dependência, async, retry/backoff, idempotência, circuit breaker, REST/SSE, Docker, testes unitários/integração/E2E/contrato/carga/caos | todas; 41 |
-| 21 Cloud | Databricks serverless sobre object storage, secrets, FinOps (system.billing). Fora: Terraform e multi-nuvem (decisão v2) | 25, 41 |
+| 21 Cloud | workspace Databricks real desde a Task 7A, serverless, Volumes, secrets, cotas e rede de saída, FinOps (system.billing). Fora: Terraform e multi-nuvem (decisão v2) | 7A, 25, 41 |
 | 22 Observabilidade e SRE | tracing, spans, logs estruturados, correlation ID, métricas, SLO/SLI/error budget, p50/p95/p99, health/liveness/readiness, MTTD/MTTR, RCA, alertas | 19, 21, 41 |
 | 23 Matemática e estatística | conformal prediction, Diebold-Mariano, KS, PSI, divergência JS, correlação cruzada, Granger, MLE (modelos lineares), calibração | 27, 32, 34 |
 | 24 Frameworks | PyTorch, scikit-learn, XGBoost, LightGBM, CatBoost, Hugging Face (Transformers, PEFT, TRL), DSPy, CrewAI, MLflow, LiteLLM, Spark, Qdrant, networkx, Docker, Prometheus, Grafana, OpenTelemetry | — |
