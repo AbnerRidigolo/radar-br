@@ -1,0 +1,20 @@
+id: bcb_sgs.observacoes
+version: 1.2.0
+owner: time-dados-macro
+description: >
+  Observações das séries temporais do Sistema Gerenciador de Séries Temporais (SGS) do
+  Banco Central do Brasil. Uma linha por série e data de referência. Valores podem ser
+  revisados retroativamente pelo BCB; o silver mantém sempre a última versão (SCD1).
+source_url: https://dadosabertos.bcb.gov.br/dataset/sgs
+primary_key: [series_id, ref_date]
+columns:
+  - { name: series_id,   type: bigint, nullable: false, description: "Código da série no SGS (ex.: 432 = Selic meta)" }
+  - { name: series_slug, type: string, nullable: false, description: "Identificador legível da série definido em config/sources.yaml" }
+  - { name: ref_date,    type: date,   nullable: false, description: "Data de referência da observação" }
+  - { name: value_raw,   type: string, nullable: true,  description: "Valor como publicado pelo BCB (texto com ponto decimal)" }
+quality:
+  - { name: ref_date_not_future, expression: "ref_date <= current_date()", action: drop }
+  - { name: value_is_numeric,    expression: "try_cast(value_raw AS DOUBLE) IS NOT NULL", action: drop }
+  - { name: selic_in_range,      expression: "series_id <> 432 OR try_cast(value_raw AS DOUBLE) BETWEEN 0 AND 50", action: warn }
+freshness: { column: ref_date, max_delay_hours: 96 }
+tags: [macro, bcb, publico]

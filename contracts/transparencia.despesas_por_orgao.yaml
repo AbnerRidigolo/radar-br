@@ -1,0 +1,21 @@
+id: transparencia.despesas_por_orgao
+version: 1.0.0
+owner: time-dados-fiscal
+description: >
+  Execução da despesa do Governo Federal por órgão (Portal da Transparência): valores
+  empenhados, liquidados e pagos por ano. Valores monetários chegam como texto pt-BR
+  ('1.234,56') e são convertidos para DECIMAL no silver.
+source_url: https://api.portaldatransparencia.gov.br/swagger-ui/index.html
+primary_key: [ano, codigoOrgao]
+columns:
+  - { name: ano,                 type: bigint, nullable: false, description: "Ano do exercício" }
+  - { name: orgaoSuperior,       type: string, nullable: true,  description: "Nome do órgão superior (ministério)" }
+  - { name: codigoOrgaoSuperior, type: string, nullable: false, description: "Código SIAFI do órgão superior" }
+  - { name: orgao,               type: string, nullable: true,  description: "Nome do órgão/unidade" }
+  - { name: codigoOrgao,         type: string, nullable: false, description: "Código SIAFI do órgão" }
+  - { name: empenhado,           type: string, nullable: true,  description: "Valor empenhado em R$ (texto pt-BR)" }
+  - { name: liquidado,           type: string, nullable: true,  description: "Valor liquidado em R$ (texto pt-BR)" }
+  - { name: pago,                type: string, nullable: true,  description: "Valor pago em R$ (texto pt-BR)" }
+quality:
+  - { name: ano_valido, expression: "ano BETWEEN 2000 AND year(current_date())", action: drop }
+tags: [fiscal, transparencia, despesa]

@@ -1,0 +1,19 @@
+id: ibge.municipios
+version: 1.0.0
+owner: time-dados-territorio
+description: >
+  Cadastro de municípios brasileiros da API de Localidades do IBGE, com UF e grande região.
+  Carregado como snapshot completo; o silver guarda o histórico (SCD2) para capturar
+  criação e renomeação de municípios.
+source_url: https://servicodados.ibge.gov.br/api/docs/localidades
+primary_key: [municipio_id]
+columns:
+  - { name: municipio_id,   type: bigint, nullable: false, description: "Código IBGE de 7 dígitos do município" }
+  - { name: municipio_nome, type: string, nullable: false, description: "Nome oficial do município" }
+  - { name: uf_sigla,       type: string, nullable: false, description: "Sigla da unidade federativa" }
+  - { name: uf_nome,        type: string, nullable: true,  description: "Nome da unidade federativa" }
+  - { name: regiao_sigla,   type: string, nullable: false, description: "Sigla da grande região", allowed_values: [N, NE, SE, S, CO] }
+  - { name: regiao_nome,    type: string, nullable: true,  description: "Nome da grande região" }
+quality:
+  - { name: municipio_id_7_digitos, expression: "municipio_id BETWEEN 1000000 AND 9999999", action: fail }
+tags: [territorio, ibge, dimensao]

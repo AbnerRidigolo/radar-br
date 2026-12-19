@@ -1,0 +1,34 @@
+# Catálogo declarativo de fontes. Adicionar uma série nova é uma linha aqui;
+# adicionar uma API nova é trabalho do OnboardingFlow (ver src/radar/flows/onboarding_flow.py).
+
+bcb_sgs:
+  base_url: https://api.bcb.gov.br/dados/serie
+  # Desde 2025 o SGS limita séries diárias a janelas de 10 anos por requisição.
+  max_window_years: 10
+  start_date: "2010-01-01"
+  series:
+    - { id: 432,   slug: selic_meta,        name: "Taxa Selic - meta Copom",          unit: "% a.a.",  freq: daily }
+    - { id: 11,    slug: selic_diaria,      name: "Taxa Selic diária",                unit: "% a.d.",  freq: daily }
+    - { id: 12,    slug: cdi_diario,        name: "CDI diário",                       unit: "% a.d.",  freq: daily }
+    - { id: 1,     slug: dolar_venda,       name: "Dólar americano (venda) - PTAX",   unit: "R$/US$",  freq: daily }
+    - { id: 433,   slug: ipca_mensal,       name: "IPCA - variação mensal",           unit: "% a.m.",  freq: monthly }
+    - { id: 13522, slug: ipca_12m,          name: "IPCA - acumulado 12 meses",        unit: "%",       freq: monthly }
+    - { id: 24363, slug: ibc_br,            name: "IBC-Br - índice dessazonalizado",  unit: "índice",  freq: monthly }
+    - { id: 24369, slug: desemprego_pnad,   name: "Taxa de desocupação - PNAD",       unit: "%",       freq: monthly }
+
+ibge:
+  localidades_url: https://servicodados.ibge.gov.br/api/v1/localidades/municipios
+  agregados_url: https://servicodados.ibge.gov.br/api/v3/agregados
+  aggregates:
+    - { id: 6579, variable: 9324, slug: populacao_estimada, name: "População residente estimada", level: N6, periods: "-6" }
+
+transparencia:
+  base_url: https://api.portaldatransparencia.gov.br/api-de-dados
+  auth_header: chave-api-dados
+  # Limite documentado: 90 req/min (dia), 300 req/min (madrugada).
+  rate_limit_per_min: 80
+  endpoints:
+    - slug: despesas_por_orgao
+      path: /despesas/por-orgao
+      params: { ano: [2023, 2024, 2025], orgaoSuperior: ["26000", "36000", "52000"] }
+      paginated: true

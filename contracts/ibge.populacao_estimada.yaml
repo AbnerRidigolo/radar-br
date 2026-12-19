@@ -1,0 +1,19 @@
+id: ibge.populacao_estimada
+version: 1.0.0
+owner: time-dados-territorio
+description: >
+  População residente estimada por município (IBGE, agregado SIDRA 6579, variável 9324).
+  Valores especiais do SIDRA ('-', '...', 'X') indicam ausência ou sigilo e viram NULL no silver.
+source_url: https://sidra.ibge.gov.br/tabela/6579
+primary_key: [localidade_id, periodo]
+columns:
+  - { name: aggregate_id,     type: bigint, nullable: false, description: "Código do agregado SIDRA" }
+  - { name: variable_id,      type: bigint, nullable: false, description: "Código da variável SIDRA" }
+  - { name: metric_slug,      type: string, nullable: false, description: "Nome legível da métrica" }
+  - { name: localidade_id,    type: string, nullable: false, description: "Código IBGE da localidade (texto na API)" }
+  - { name: localidade_nivel, type: string, nullable: false, description: "Nível territorial (N6 = município)", allowed_values: [N1, N2, N3, N6] }
+  - { name: periodo,          type: string, nullable: false, description: "Ano de referência (AAAA)" }
+  - { name: value_raw,        type: string, nullable: true,  description: "Valor publicado; pode conter marcadores do SIDRA" }
+quality:
+  - { name: periodo_ano, expression: "periodo RLIKE '^[0-9]{4}$'", action: drop }
+tags: [territorio, ibge, populacao]
