@@ -183,7 +183,9 @@ class LandingWriter:
             )
             for r in batch.records
         )
-        digest = hashlib.sha256(payload.encode()).hexdigest()[:16]
+        # `_ingested_at` fica fora do hash: muda a cada write e quebraria a idempotência
+        content = json.dumps([batch.request, batch.records], ensure_ascii=False, default=str)
+        digest = hashlib.sha256(content.encode()).hexdigest()[:16]
         path = part / f"{self.run_id}-{digest}.jsonl"
         if not path.exists():  # mesmo conteúdo => mesmo arquivo => idempotente
             path.write_text(payload + "\n", encoding="utf-8")
