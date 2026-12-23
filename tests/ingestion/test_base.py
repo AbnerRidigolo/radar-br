@@ -6,7 +6,7 @@ import asyncio
 import io
 import json
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -148,6 +148,22 @@ def test_manifest_is_utf8(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     text = writer.write_manifest().read_bytes().decode("utf-8")
 
     assert "São Paulo" in text
+
+
+def test_ingest_date_uses_utc_like_ingested_at(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 23:30 em Brasília já é o dia seguinte em UTC.
+    frozen = datetime(2024, 5, 1, 23, 30, tzinfo=timezone(timedelta(hours=-3)))
+    clock = SimpleNamespace(now=lambda tz=None: frozen.astimezone(tz) if tz else frozen)
+    monkeypatch.setattr(base, "datetime", clock)
+
+    p = LandingWriter(tmp_path, run_id="r1").write(Batch("bcb_sgs", "selic_meta", [{"a": 1}]))
+    assert p is not None
+
+    row = json.loads(p.read_text(encoding="utf-8"))
+    assert p.parent.name == "ingest_date=2024-05-02"
+    assert datetime.fromisoformat(row["_ingested_at"]).date().isoformat() == "2024-05-02"
 
 
 def test_empty_batch_writes_nothing_and_keeps_watermark(tmp_path: Path) -> None:

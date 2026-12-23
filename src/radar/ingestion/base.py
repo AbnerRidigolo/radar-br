@@ -16,7 +16,7 @@ import uuid
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -168,17 +168,17 @@ class LandingWriter:
     def write(self, batch: Batch) -> Path | None:
         if not batch.records:
             return None
-        ingested_at = datetime.now(UTC).isoformat()
+        ingested_at = datetime.now(UTC)
         part = (
             self.root
             / f"source={batch.source}"
             / f"entity={batch.entity}"
-            / f"ingest_date={date.today().isoformat()}"
+            / f"ingest_date={ingested_at.date().isoformat()}"
         )
         part.mkdir(parents=True, exist_ok=True)
         lineage = {
             "_run_id": self.run_id,
-            "_ingested_at": ingested_at,
+            "_ingested_at": ingested_at.isoformat(),
             "_request": batch.request,
         }
         payload = "\n".join(
