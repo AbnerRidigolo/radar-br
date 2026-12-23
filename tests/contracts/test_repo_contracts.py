@@ -4,14 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from radar.contracts.model import DataContract, load_contracts
+from radar.contracts.model import load_contracts
 from radar.contracts.registry import contract_for
-from radar.settings import Settings
-
-
-@pytest.fixture
-def contracts(settings: Settings) -> dict[str, DataContract]:
-    return load_contracts(settings.contracts_dir)
 
 
 def test_contract_for_maps_every_bcb_series(contracts):

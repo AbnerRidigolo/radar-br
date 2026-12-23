@@ -9,12 +9,6 @@ import yaml
 from pydantic import ValidationError
 
 from radar.contracts.model import ColType, Column, DataContract, QualityRule, load_contract
-from radar.settings import Settings
-
-
-@pytest.fixture
-def bcb_contract(settings: Settings) -> DataContract:
-    return load_contract(settings.contracts_dir / "bcb_sgs.observacoes.yaml")
 
 
 def _contract(**overrides: object) -> DataContract:
