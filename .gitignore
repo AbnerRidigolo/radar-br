@@ -9,3 +9,6 @@ dist/
 mlruns/
 proposals/
 incidents/
+.coverage
+.mypy_cache/
+.pytest_cache/
