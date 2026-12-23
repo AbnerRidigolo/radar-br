@@ -74,6 +74,13 @@ def test_summary_lists_every_structural_problem(bcb_contract):
     )
 
 
+def test_summary_lists_allowed_value_violations(municipio_contract, municipio_records):
+    bad = [{**municipio_records[0], "regiao_sigla": "XX"}]
+    assert detect_drift(municipio_contract, bad).summary() == (
+        "ibge.municipios: aditivo; valores fora do domínio={'regiao_sigla': ['XX']}"
+    )
+
+
 @pytest.mark.parametrize(
     ("value", "expected"),
     [

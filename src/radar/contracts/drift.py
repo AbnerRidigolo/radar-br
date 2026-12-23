@@ -82,6 +82,8 @@ class DriftReport(BaseModel):
             parts.append(f"tipos={self.type_changes}")
         if self.null_violations:
             parts.append(f"nulos={self.null_violations}")
+        if self.allowed_value_violations:
+            parts.append(f"valores fora do domínio={self.allowed_value_violations}")
         if self.duplicate_keys:
             parts.append(f"chaves duplicadas={self.duplicate_keys}")
         return "; ".join(parts)
