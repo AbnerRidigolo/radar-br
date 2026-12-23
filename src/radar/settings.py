@@ -1,13 +1,11 @@
 """Configuração central (12-factor): tudo vem de variáveis de ambiente ou .env.
 
-`RADAR_MODE=local` roda a plataforma inteira na máquina (DuckDB + arquivos), o que
-permite testes e demos sem workspace Databricks. `RADAR_MODE=databricks` usa
-Unity Catalog, SQL Warehouse, Vector Search e Model Serving.
+Não existe modo local: a plataforma roda só no Databricks (Unity Catalog, SQL Warehouse,
+Vector Search, Model Serving). Testes de unidade usam dublês de `tests/fakes/`.
 """
 
 from __future__ import annotations
 
-from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
 
@@ -25,15 +23,8 @@ def _resource_dir(name: str) -> Path:
     return Path(__file__).resolve().parent / f"_{name}"
 
 
-class Mode(StrEnum):
-    LOCAL = "local"
-    DATABRICKS = "databricks"
-
-
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="RADAR_", env_file=".env", extra="ignore")
-
-    mode: Mode = Mode.LOCAL
 
     # Lakehouse
     catalog: str = "radar"
@@ -41,7 +32,6 @@ class Settings(BaseSettings):
     schema_silver: str = "silver"
     schema_gold: str = "gold"
     landing_volume: str = "/Volumes/radar/landing/raw"
-    local_data_dir: Path = PROJECT_ROOT / ".radar"
 
     # Databricks
     databricks_host: str | None = Field(default=None, alias="DATABRICKS_HOST")
@@ -58,7 +48,6 @@ class Settings(BaseSettings):
     # LLM
     llm_router_config: Path = _resource_dir("config") / "litellm_router.yaml"
     llm_budget_usd_per_run: float = 0.50
-    llm_offline: bool = False  # força o LLM determinístico de teste
 
     # Agentes
     sql_row_limit: int = 500
@@ -78,19 +67,11 @@ class Settings(BaseSettings):
 
     @property
     def landing_root(self) -> Path:
-        if self.mode is Mode.LOCAL:
-            return self.local_data_dir / "landing"
         return Path(self.landing_volume)
 
-    @property
-    def duckdb_path(self) -> Path:
-        return self.local_data_dir / "lakehouse.duckdb"
-
     def fq(self, layer: str, table: str) -> str:
-        """Nome totalmente qualificado de uma tabela por camada."""
+        """Nome totalmente qualificado (`catalog.schema.tabela`) de uma tabela por camada."""
         schema = getattr(self, f"schema_{layer}")
-        if self.mode is Mode.LOCAL:
-            return f"{schema}.{table}"
         return f"{self.catalog}.{schema}.{table}"
 
 
