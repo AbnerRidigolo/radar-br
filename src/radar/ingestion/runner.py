@@ -40,7 +40,7 @@ class IngestionResult(BaseModel):
 
 
 def load_source_catalog(settings: Settings) -> dict[str, Any]:
-    return yaml.safe_load((settings.config_dir / "sources.yaml").read_text())
+    return yaml.safe_load((settings.config_dir / "sources.yaml").read_text(encoding="utf-8"))
 
 
 def build_sources(

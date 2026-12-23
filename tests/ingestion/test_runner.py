@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import io
 import json
 from datetime import date
 from pathlib import Path
@@ -14,7 +15,7 @@ import pytest
 from radar.contracts.drift import DriftReport
 from radar.ingestion import bcb
 from radar.ingestion.base import TokenBucket, WatermarkStore
-from radar.ingestion.runner import IngestionResult, run_ingestion
+from radar.ingestion.runner import IngestionResult, load_source_catalog, run_ingestion
 from radar.settings import Settings
 from tests.fakes.http import replay_transport
 
@@ -141,3 +142,15 @@ async def test_empty_batches_land_nothing_and_keep_watermarks(settings: Settings
 
 def test_runner_has_no_offline_flag() -> None:
     assert "offline" not in inspect.signature(run_ingestion).parameters
+
+
+def test_source_catalog_is_read_as_utf8(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Simula uma máquina cujo encoding padrão não é UTF-8 (ver test_manifest_is_utf8).
+    monkeypatch.setattr(io, "text_encoding", lambda encoding, _stacklevel=2: encoding or "cp1252")
+
+    series = load_source_catalog(settings)["bcb_sgs"]["series"]
+
+    names = {s["slug"]: s["name"] for s in series}
+    assert names["selic_diaria"] == "Taxa Selic diária"
