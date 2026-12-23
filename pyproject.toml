@@ -63,7 +63,6 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 # Temporário: código legado (anterior ao plano) com linhas > 100. Sai quando as Tasks 2 a 6
 # caracterizarem cada módulo e o reformatarem. Não acrescente arquivos novos aqui.
 [tool.ruff.lint.per-file-ignores]
-"src/radar/contracts/drift.py" = ["E501"]
 "src/radar/ingestion/base.py" = ["E501"]
 "src/radar/ingestion/bcb.py" = ["E501"]
 "src/radar/ingestion/ibge.py" = ["E501"]

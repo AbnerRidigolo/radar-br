@@ -107,8 +107,9 @@ def detect_drift(contract: DataContract, records: list[dict[str, Any]]) -> Drift
                 nulls[k] += 1
         keys[tuple(r.get(k) for k in contract.primary_key)] += 1
         for col in contract.columns:
-            if col.allowed_values is not None and r.get(col.name) not in (None, *col.allowed_values):
-                bad_values.setdefault(col.name, set()).add(r.get(col.name))
+            value = r.get(col.name)
+            if col.allowed_values is not None and value not in (None, *col.allowed_values):
+                bad_values.setdefault(col.name, set()).add(value)
 
     expected = {c.name: c for c in contract.columns}
     report = DriftReport(contract_id=contract.id, rows_checked=len(records))
