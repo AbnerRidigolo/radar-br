@@ -38,8 +38,8 @@ def date_windows(start: date, end: date, max_years: int) -> list[tuple[date, dat
     while cur <= end:
         try:
             nxt = cur.replace(year=cur.year + max_years) - timedelta(days=1)
-        except ValueError:  # 29/02
-            nxt = cur.replace(year=cur.year + max_years, day=28) - timedelta(days=1)
+        except ValueError:  # 29/02 sem par no ano final: a janela fecha em 28/02
+            nxt = date(cur.year + max_years, 2, 28)
         windows.append((cur, min(nxt, end)))
         cur = min(nxt, end) + timedelta(days=1)
     return windows
