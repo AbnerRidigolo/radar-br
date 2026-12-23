@@ -45,7 +45,8 @@ class TokenBucket:
         async with self._lock:
             while True:
                 now = time.monotonic()
-                self.tokens = min(self.capacity, self.tokens + (now - self.updated) * self.refill_per_s)
+                refill = (now - self.updated) * self.refill_per_s
+                self.tokens = min(self.capacity, self.tokens + refill)
                 self.updated = now
                 if self.tokens >= 1:
                     self.tokens -= 1
@@ -161,7 +162,7 @@ class LandingWriter:
 
     def __init__(self, root: Path, run_id: str | None = None) -> None:
         self.root = root
-        self.run_id = run_id or datetime.now(UTC).strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:6]
+        self.run_id = run_id or f"{datetime.now(UTC):%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:6]}"
         self.manifest: list[dict[str, Any]] = []
 
     def write(self, batch: Batch) -> Path | None:
@@ -175,13 +176,13 @@ class LandingWriter:
             / f"ingest_date={date.today().isoformat()}"
         )
         part.mkdir(parents=True, exist_ok=True)
+        lineage = {
+            "_run_id": self.run_id,
+            "_ingested_at": ingested_at,
+            "_request": batch.request,
+        }
         payload = "\n".join(
-            json.dumps(
-                {**r, "_run_id": self.run_id, "_ingested_at": ingested_at, "_request": batch.request},
-                ensure_ascii=False,
-                default=str,
-            )
-            for r in batch.records
+            json.dumps({**r, **lineage}, ensure_ascii=False, default=str) for r in batch.records
         )
         # `_ingested_at` fica fora do hash: muda a cada write e quebraria a idempotência
         content = json.dumps([batch.request, batch.records], ensure_ascii=False, default=str)
