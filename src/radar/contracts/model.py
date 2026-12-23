@@ -16,6 +16,8 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, Field, model_validator
 
+Action = Literal["warn", "drop", "fail"]
+
 
 class ColType(StrEnum):
     STRING = "string"
@@ -41,7 +43,7 @@ class Column(BaseModel):
 class QualityRule(BaseModel):
     name: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
     expression: str  # expressão SQL booleana por linha
-    action: Literal["warn", "drop", "fail"] = "drop"
+    action: Action = "drop"
 
 
 class Freshness(BaseModel):
@@ -82,7 +84,7 @@ class DataContract(BaseModel):
     def column(self, name: str) -> Column | None:
         return next((c for c in self.columns if c.name == name), None)
 
-    def expectations(self, action: str) -> dict[str, str]:
+    def expectations(self, action: Action) -> dict[str, str]:
         """Regras no formato aceito por dp.expect_all_* ."""
         rules = {r.name: r.expression for r in self.quality if r.action == action}
         if action == "drop":
@@ -102,11 +104,13 @@ class DataContract(BaseModel):
         lines.append("\n| coluna | tipo | descrição |\n|---|---|---|")
         lines += [f"| {c.name} | {c.type.value} | {c.description} |" for c in self.columns]
         if self.quality:
-            lines.append("\nRegras de qualidade: " + "; ".join(f"{r.name}: {r.expression}" for r in self.quality))
+            rules = "; ".join(f"{r.name}: {r.expression}" for r in self.quality)
+            lines.append(f"\nRegras de qualidade: {rules}")
         return "\n".join(lines)
 
     def to_yaml(self) -> str:
-        return yaml.safe_dump(self.model_dump(mode="json", exclude_none=True), sort_keys=False, allow_unicode=True)
+        data = self.model_dump(mode="json", exclude_none=True)
+        return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
 
 
 def load_contract(path: Path) -> DataContract:
