@@ -1,0 +1,41 @@
+# Tiers do gateway LLM (radar.llm.gateway). Em cada tier, a ordem é a prioridade: o primeiro
+# deployment com credencial atende e os demais com credencial viram fallback.
+#
+# api_key_env: variável que o LiteLLM lê para o provedor (use o nome padrão dele). Sem ela, o
+#   deployment é Databricks Foundation Model: autentica pelo SDK e exige DATABRICKS_HOST.
+# params: argumentos extras de crewai.LLM (max_tokens, temperature...).
+tiers:
+  # Roteamento, classificação e narração
+  fast:
+    - model: anthropic/claude-haiku-5-5
+      api_key_env: ANTHROPIC_API_KEY
+    - model: openai/gpt-6-luna
+      api_key_env: OPENAI_API_KEY
+    - model: databricks/databricks-gpt-oss-20b
+
+  # SQL e diagnóstico
+  reasoning:
+    - model: anthropic/claude-sonnet-5-5
+      api_key_env: ANTHROPIC_API_KEY
+    - model: openai/gpt-6.1-sol
+      api_key_env: OPENAI_API_KEY
+    - model: databricks/databricks-gpt-oss-120b
+
+  # Geração de pipeline
+  code:
+    - model: anthropic/claude-sonnet-5-5
+      api_key_env: ANTHROPIC_API_KEY
+    - model: openai/gpt-6.1-sol
+      api_key_env: OPENAI_API_KEY
+    - model: databricks/databricks-gpt-oss-120b
+
+  # Páginas com figura das atas do Copom (Task 26): só modelos que aceitam imagem
+  vision:
+    - model: anthropic/claude-sonnet-5-5
+      api_key_env: ANTHROPIC_API_KEY
+    - model: openai/gpt-6.1-sol
+      api_key_env: OPENAI_API_KEY
+    - model: databricks/databricks-llama-4-maverick
+
+  # SLM afinado para text-to-SQL. Vazio até a Task 40; enquanto isso usa o tier reasoning.
+  sql-slm: []
