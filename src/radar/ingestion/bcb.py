@@ -1,6 +1,7 @@
 """Banco Central - SGS (Sistema Gerenciador de Séries Temporais).
 
-Endpoint: /dados/serie/bcdata.sgs.{id}/dados?formato=json&dataInicial=dd/MM/aaaa&dataFinal=dd/MM/aaaa
+Endpoint: /dados/serie/bcdata.sgs.{id}/dados
+Parâmetros: formato=json, dataInicial=dd/MM/aaaa, dataFinal=dd/MM/aaaa
 Resposta: [{"data": "02/01/2024", "valor": "11.75"}, ...]
 
 Detalhes que importam em produção:
