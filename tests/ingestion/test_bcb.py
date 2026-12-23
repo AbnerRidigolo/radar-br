@@ -5,10 +5,10 @@ from __future__ import annotations
 from datetime import date
 
 import httpx
-from tests.fakes.http import replay_transport
 
 from radar.ingestion.base import ResilientClient
 from radar.ingestion.bcb import BcbSgsSource, SeriesSpec, date_windows, parse_sgs_record
+from tests.fakes.http import replay_transport
 
 BASE_URL = "https://api.bcb.gov.br/dados/serie"
 SELIC = SeriesSpec(432, "selic_meta", "Taxa Selic - meta Copom", "% a.a.", "daily")
