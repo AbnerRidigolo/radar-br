@@ -190,16 +190,17 @@ class LandingWriter:
         path = part / f"{self.run_id}-{digest}.jsonl"
         if not path.exists():  # mesmo conteúdo => mesmo arquivo => idempotente
             path.write_text(payload + "\n", encoding="utf-8")
-        self.manifest.append(
-            {
-                "source": batch.source,
-                "entity": batch.entity,
-                "rows": len(batch.records),
-                "sha256_16": digest,
-                "path": str(path),
-                "high_watermark": batch.high_watermark,
-            }
-        )
+        if all(entry["path"] != str(path) for entry in self.manifest):
+            self.manifest.append(
+                {
+                    "source": batch.source,
+                    "entity": batch.entity,
+                    "rows": len(batch.records),
+                    "sha256_16": digest,
+                    "path": str(path),
+                    "high_watermark": batch.high_watermark,
+                }
+            )
         return path
 
     def write_manifest(self) -> Path:

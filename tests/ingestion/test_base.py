@@ -126,6 +126,16 @@ def test_rows_carry_lineage(tmp_path: Path) -> None:
         assert row["_request"] == request
 
 
+def test_repeated_write_does_not_duplicate_manifest_entry(tmp_path: Path) -> None:
+    writer = LandingWriter(tmp_path, run_id="r1")
+    batch = Batch("bcb_sgs", "selic_meta", [{"a": 1}])
+
+    writer.write(batch)
+    writer.write(batch)
+
+    assert len(writer.manifest) == 1
+
+
 def test_empty_batch_writes_nothing_and_keeps_watermark(tmp_path: Path) -> None:
     wm = WatermarkStore(tmp_path)
     wm.save("bcb_sgs", "selic_meta", "2024-05-01")
