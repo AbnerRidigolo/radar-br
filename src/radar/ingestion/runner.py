@@ -1,7 +1,8 @@
 """Orquestra a extração de todas as fontes para o landing zone.
 
 Em produção roda como task de um Lakeflow Job (ver resources/jobs.yml) e grava
-em /Volumes/<catalog>/landing/raw. Localmente grava em .radar/landing.
+em /Volumes/<catalog>/landing/raw. Cada lote passa pelo gate de drift antes de ser
+gravado: drift que quebra o contrato vai para `_quarantine/`.
 """
 
 from __future__ import annotations
@@ -14,15 +15,28 @@ from typing import Any
 
 import httpx
 import yaml
+from pydantic import BaseModel
 
+from radar.contracts.drift import DriftReport, detect_drift
+from radar.contracts.model import load_contracts
+from radar.contracts.registry import contract_for
 from radar.ingestion.base import LandingWriter, ResilientClient, Source, WatermarkStore
 from radar.ingestion.bcb import BcbSgsSource, SeriesSpec
 from radar.ingestion.ibge import AggregateSpec, IbgeSource
-from radar.ingestion.offline import offline_transport
 from radar.ingestion.transparencia import EndpointSpec, TransparenciaSource
-from radar.settings import Settings, get_settings
+from radar.settings import Settings
 
 log = logging.getLogger(__name__)
+
+
+class IngestionResult(BaseModel):
+    """Resumo de uma execução. `rows` e `entities` contam só o que entrou no landing."""
+
+    run_id: str
+    manifest: Path
+    rows: int
+    entities: int
+    drift: list[DriftReport]  # lotes em quarentena
 
 
 def load_source_catalog(settings: Settings) -> dict[str, Any]:
@@ -83,7 +97,7 @@ def build_sources(
                 TransparenciaSource(
                     client(
                         rate_per_min=tr["rate_limit_per_min"],
-                        headers={tr["auth_header"]: key.get_secret_value() if key else "offline"},
+                        headers={tr["auth_header"]: key.get_secret_value() if key else "replay"},
                     ),
                     tr["base_url"],
                     [EndpointSpec(**e) for e in tr["endpoints"]],
@@ -93,25 +107,37 @@ def build_sources(
 
 
 async def run_ingestion(
-    settings: Settings | None = None,
+    settings: Settings,
     *,
-    offline: bool = False,
+    transport: httpx.AsyncBaseTransport | None = None,
     only: set[str] | None = None,
     start_date: date | None = None,
     today: date | None = None,
-    landing_root: Path | None = None,
-) -> dict[str, Any]:
-    settings = settings or get_settings()
-    root = landing_root or settings.landing_root
-    transport = offline_transport() if offline else None
+) -> IngestionResult:
+    """Extrai as fontes para o landing. `transport=None` usa a rede real."""
+    root = settings.landing_root
+    contracts = load_contracts(settings.contracts_dir)
     sources, clients = build_sources(
         settings, only=only, transport=transport, start_date=start_date, today=today
     )
     writer = LandingWriter(root)
     wm = WatermarkStore(root)
+    drift: list[DriftReport] = []
     try:
         for src in sources:
             async for batch in src.extract(wm.load(src.name)):
+                if not batch.records:  # sem linhas, toda coluna pareceria ausente
+                    log.info("%s/%s: lote vazio", batch.source, batch.entity)
+                    continue
+                contract = contract_for(batch.source, batch.entity, contracts)
+                report = detect_drift(contract, batch.records)
+                if report.is_breaking:
+                    path = writer.quarantine(batch, report)
+                    drift.append(report)
+                    log.error("%s em quarentena (%s): %s", batch.entity, path, report.summary())
+                    continue  # sem avançar o watermark: a próxima execução pede tudo de novo
+                if report.has_drift:
+                    log.warning("%s: %s", batch.entity, report.summary())
                 writer.write(batch)
                 if batch.high_watermark:
                     wm.save(src.name, batch.entity, batch.high_watermark)
@@ -119,9 +145,10 @@ async def run_ingestion(
     finally:
         await asyncio.gather(*(c.aclose() for c in clients))
     manifest = writer.write_manifest()
-    return {
-        "run_id": writer.run_id,
-        "manifest": str(manifest),
-        "rows": sum(m["rows"] for m in writer.manifest),
-        "entities": len(writer.manifest),
-    }
+    return IngestionResult(
+        run_id=writer.run_id,
+        manifest=manifest,
+        rows=sum(m["rows"] for m in writer.manifest),
+        entities=len(writer.manifest),
+        drift=drift,
+    )

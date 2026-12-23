@@ -28,6 +28,7 @@ from tenacity import (
     wait_exponential_jitter,
 )
 
+from radar.contracts.drift import DriftReport
 from radar.settings import Settings
 
 
@@ -165,12 +166,11 @@ class LandingWriter:
         self.run_id = run_id or f"{datetime.now(UTC):%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:6]}"
         self.manifest: list[dict[str, Any]] = []
 
-    def write(self, batch: Batch) -> Path | None:
-        if not batch.records:
-            return None
+    def _write_records(self, base: Path, batch: Batch) -> tuple[Path, str]:
+        """Grava o lote sob `base` e devolve o caminho e o hash do conteúdo."""
         ingested_at = datetime.now(UTC)
         part = (
-            self.root
+            base
             / f"source={batch.source}"
             / f"entity={batch.entity}"
             / f"ingest_date={ingested_at.date().isoformat()}"
@@ -190,6 +190,12 @@ class LandingWriter:
         path = part / f"{self.run_id}-{digest}.jsonl"
         if not path.exists():  # mesmo conteúdo => mesmo arquivo => idempotente
             path.write_text(payload + "\n", encoding="utf-8")
+        return path, digest
+
+    def write(self, batch: Batch) -> Path | None:
+        if not batch.records:
+            return None
+        path, digest = self._write_records(self.root, batch)
         if all(entry["path"] != str(path) for entry in self.manifest):
             self.manifest.append(
                 {
@@ -201,6 +207,17 @@ class LandingWriter:
                     "high_watermark": batch.high_watermark,
                 }
             )
+        return path
+
+    def quarantine(self, batch: Batch, report: DriftReport) -> Path:
+        """Guarda o lote em `_quarantine/`, com o relatório de drift ao lado (`.drift.json`).
+
+        Fica fora do manifesto e do layout `source=*/` que o Auto Loader lê.
+        """
+        path, _ = self._write_records(self.root / "_quarantine", batch)
+        path.with_suffix(".drift.json").write_text(
+            report.model_dump_json(indent=2), encoding="utf-8"
+        )
         return path
 
     def write_manifest(self) -> Path:
