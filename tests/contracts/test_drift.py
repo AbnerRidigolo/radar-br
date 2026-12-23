@@ -55,6 +55,13 @@ def test_null_in_required_column_is_breaking(bcb_contract, bcb_records):
     assert r.null_violations == {"series_slug": 1} and r.is_breaking
 
 
+def test_required_column_missing_in_some_records_is_null_violation(bcb_contract, bcb_records):
+    partial = [{k: v for k, v in x.items() if k != "series_id"} for x in bcb_records[:2]]
+    r = detect_drift(bcb_contract, partial + bcb_records[2:])
+    assert r.null_violations["series_id"] == 2
+    assert r.is_breaking
+
+
 def test_null_in_nullable_column_is_not_drift(bcb_contract, bcb_records):
     records = [{**x, "value_raw": None} for x in bcb_records]
     assert not detect_drift(bcb_contract, records).has_drift

@@ -91,7 +91,6 @@ class DriftReport(BaseModel):
 
 def detect_drift(contract: DataContract, records: list[dict[str, Any]]) -> DriftReport:
     observed: dict[str, Counter[ColType]] = {}
-    nulls: Counter[str] = Counter()
     bad_values: dict[str, set[Any]] = {}
     keys: Counter[tuple[Any, ...]] = Counter()
 
@@ -103,8 +102,6 @@ def detect_drift(contract: DataContract, records: list[dict[str, Any]]) -> Drift
             observed.setdefault(k, Counter())
             if t:
                 observed[k][t] += 1
-            else:
-                nulls[k] += 1
         keys[tuple(r.get(k) for k in contract.primary_key)] += 1
         for col in contract.columns:
             value = r.get(col.name)
@@ -123,8 +120,11 @@ def detect_drift(contract: DataContract, records: list[dict[str, Any]]) -> Drift
             dominant = types.most_common(1)[0][0]
             if dominant not in _COMPATIBLE[col.type]:
                 report.type_changes[name] = {"expected": col.type.value, "observed": dominant.value}
-        if not col.nullable and nulls.get(name):
-            report.null_violations[name] = nulls[name]
+        # Chave ausente equivale a nulo; ausente em todos os registros já é missing_columns.
+        if not col.nullable and name in observed:
+            nulls = sum(r.get(name) is None for r in records)
+            if nulls:
+                report.null_violations[name] = nulls
     report.allowed_value_violations = {k: sorted(map(str, v))[:10] for k, v in bad_values.items()}
     report.duplicate_keys = sum(n - 1 for n in keys.values() if n > 1)
     return report
