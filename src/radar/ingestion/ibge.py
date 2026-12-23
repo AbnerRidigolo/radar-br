@@ -1,6 +1,7 @@
 """IBGE - API de Localidades (dimensão de municípios) e API de Agregados (SIDRA v3).
 
-Localidades: /api/v1/localidades/municipios -> lista aninhada (microrregião > mesorregião > UF > região).
+Localidades: /api/v1/localidades/municipios -> lista aninhada
+             (microrregião > mesorregião > UF > região).
 Agregados:   /api/v3/agregados/{agg}/periodos/{p}/variaveis/{v}?localidades=N6[all]
 """
 

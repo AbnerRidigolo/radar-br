@@ -49,7 +49,9 @@ class TransparenciaSource(Source):
     async def _paginate(self, spec: EndpointSpec, params: dict[str, Any]) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
         for page in range(1, spec.max_pages + 1):
-            data = await self.client.get_json(f"{self.base_url}{spec.path}", {**params, "pagina": page})
+            data = await self.client.get_json(
+                f"{self.base_url}{spec.path}", {**params, "pagina": page}
+            )
             if not data:
                 break
             rows.extend(data)
