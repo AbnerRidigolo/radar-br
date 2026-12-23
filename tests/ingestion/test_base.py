@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, tzinfo
@@ -134,6 +135,19 @@ def test_repeated_write_does_not_duplicate_manifest_entry(tmp_path: Path) -> Non
     writer.write(batch)
 
     assert len(writer.manifest) == 1
+
+
+def test_manifest_is_utf8(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Simula uma máquina cujo encoding padrão não é UTF-8. O pathlib resolve o padrão por
+    # io.text_encoding; no Python 3.11 ele não consulta locale.getpreferredencoding.
+    monkeypatch.setattr(io, "text_encoding", lambda encoding, _stacklevel=2: encoding or "cp1252")
+    writer = LandingWriter(tmp_path, run_id="r1")
+    # O manifesto guarda metadados do lote, não os registros.
+    writer.write(Batch("ibge", "municipios", [{"nome": "São Paulo"}], high_watermark="São Paulo"))
+
+    text = writer.write_manifest().read_bytes().decode("utf-8")
+
+    assert "São Paulo" in text
 
 
 def test_empty_batch_writes_nothing_and_keeps_watermark(tmp_path: Path) -> None:

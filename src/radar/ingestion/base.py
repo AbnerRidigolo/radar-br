@@ -206,7 +206,9 @@ class LandingWriter:
     def write_manifest(self) -> Path:
         path = self.root / "_manifests" / f"{self.run_id}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(self.manifest, indent=2, ensure_ascii=False))
+        path.write_text(
+            json.dumps(self.manifest, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
         return path
 
 
