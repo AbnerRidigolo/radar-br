@@ -11,10 +11,9 @@ lint:
 	$(PYTHON) -m ruff check src tests
 	$(PYTHON) -m mypy src/radar
 
-# Cobertura medida e reportada; o --cov-fail-under=85 entra quando as Tasks 2 a 7 terminarem
-# a caracterização do código legado (ativado no fim da Task 7, antes de fechar o M1).
+# Falha se a cobertura de src/radar ficar abaixo de 85 %.
 test:
-	$(PYTHON) -m pytest -m "not cloud and not slow" --cov=src/radar --cov-report=term-missing
+	$(PYTHON) -m pytest -m "not cloud and not slow" --cov=src/radar --cov-report=term-missing --cov-fail-under=85
 
 cloud:
 	$(PYTHON) -m pytest -m cloud -v
